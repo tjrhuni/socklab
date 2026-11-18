@@ -1,5 +1,4 @@
 /* /proc/net/tcp·tcp6 를 읽어 TCP 소켓 목록을 만든다 (담당: A) */
-#include "diag.h"
 #include "diag_internal.h"
 
 #include <arpa/inet.h>
@@ -127,6 +126,10 @@ static int read_table(const char *path, int family, uint16_t port, sock_list *l)
             perror("realloc");
             goto out;
         }
+    }
+    if (ferror(fp)) {
+        perror(path);
+        goto out;
     }
     rc = 0;
 out:

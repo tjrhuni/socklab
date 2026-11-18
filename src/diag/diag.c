@@ -1,8 +1,6 @@
 /* 진단 모듈 (담당: A) */
 #include "diag.h"
 
-#include <stdio.h>
-
 #include "util.h"
 
 const char *diag_state_name(sl_tcp_state st)

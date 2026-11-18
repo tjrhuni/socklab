@@ -67,8 +67,14 @@ static void claim(sl_sock_info **sorted, size_t n, unsigned long inode, pid_t pi
     if (s->pid != -1 && s->pid <= pid) {
         return;
     }
+    /* 훑는 사이 프로세스가 끝나면 getpgid 가 실패한다. pgid 없이 주인으로 남기면
+     * 나중에 kill(-pgid) 가 엉뚱한 곳으로 갈 수 있으니 기록하지 않는다. */
+    pid_t pgid = getpgid(pid);
+    if (pgid < 0) {
+        return;
+    }
     s->pid = pid;
-    s->pgid = getpgid(pid);
+    s->pgid = pgid;
     read_comm(pid, s->comm, sizeof(s->comm));
 }
 
@@ -121,6 +127,10 @@ int diag_fill_owners(sl_sock_info *list, size_t count)
         if (list[i].inode != 0) {
             sorted[n++] = &list[i];
         }
+    }
+    if (n == 0) {
+        rc = 0;
+        goto out;
     }
     qsort(sorted, n, sizeof(*sorted), by_inode);
 
