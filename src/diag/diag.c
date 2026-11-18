@@ -33,21 +33,6 @@ const char *diag_cause_text(sl_cause c)
     }
 }
 
-int diag_list_sockets(sl_sock_info **out, size_t *count)
-{
-    (void)out;
-    (void)count;
-    return sl_not_implemented("diag_list_sockets");
-}
-
-int diag_find_port(uint16_t port, sl_sock_info **out, size_t *count)
-{
-    (void)port;
-    (void)out;
-    (void)count;
-    return sl_not_implemented("diag_find_port");
-}
-
 int diag_watch_pid(pid_t pid, sl_sock_info **out, size_t *count)
 {
     (void)pid;
