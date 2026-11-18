@@ -1,0 +1,6 @@
+build/
+socklab
+*.o
+*.slrc
+.vscode/
+.idea/
