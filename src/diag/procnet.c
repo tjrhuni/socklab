@@ -1,5 +1,6 @@
 /* /proc/net/tcp·tcp6 를 읽어 TCP 소켓 목록을 만든다 (담당: A) */
 #include "diag.h"
+#include "diag_internal.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -139,6 +140,10 @@ static int collect(uint16_t port, sl_sock_info **out, size_t *count)
 
     if (read_table(PROC_TCP, AF_INET, port, &l) < 0 ||
         read_table(PROC_TCP6, AF_INET6, port, &l) < 0) {
+        free(l.items);
+        return -1;
+    }
+    if (diag_fill_owners(l.items, l.count) < 0) {
         free(l.items);
         return -1;
     }
