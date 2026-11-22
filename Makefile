@@ -1,5 +1,6 @@
 CC      := gcc
 CFLAGS  := -std=c11 -D_GNU_SOURCE -Wall -Wextra -O2 -g -Iinclude
+DEPFLAGS := -MMD -MP
 LDLIBS  := -lncursesw -lpthread
 
 BIN     := socklab
@@ -18,13 +19,15 @@ $(BIN): $(OBJS)
 
 build/%.o: src/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 demo: $(DEMO_BINS)
 
 build/demo/%: demo/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $< -lpthread
+	$(CC) $(CFLAGS) $(DEPFLAGS) -o $@ $< -lpthread
 
 clean:
 	rm -rf build $(BIN)
+
+-include $(OBJS:.o=.d) $(DEMO_BINS:=.d)
