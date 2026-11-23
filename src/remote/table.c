@@ -10,7 +10,7 @@
 #define W_ENDPOINT 21
 #define W_QUEUE 6
 
-void table_header(FILE *out)
+void remote_table_header(FILE *out)
 {
     /* 한글은 한 글자가 두 칸이라 열이 어긋나므로 마지막 칸만 한글로 쓴다 */
     fprintf(out, "%-*s %-*s %-*s %-*s %-*s %-*s %*s %*s  %s\n", W_PORT, "PORT", W_STATE, "STATE",
@@ -18,14 +18,14 @@ void table_header(FILE *out)
             W_QUEUE, "SEND-Q", W_QUEUE, "RECV-Q", "원인");
 }
 
-void table_row(FILE *out, char *const f[TABLE_FIELDS])
+void remote_table_row(FILE *out, const char *const f[TABLE_FIELDS])
 {
     fprintf(out, "%-*s %-*s %-*s %-*.*s %-*s %-*s %*s %*s  %s\n", W_PORT, f[0], W_STATE, f[1],
             W_PID, f[2], W_PROGRAM, W_PROGRAM, f[3], W_ENDPOINT, f[4], W_ENDPOINT, f[5], W_QUEUE,
             f[6], W_QUEUE, f[7], f[8]);
 }
 
-int table_split(char *line, char *fields[TABLE_FIELDS])
+int remote_table_split(char *line, char *fields[TABLE_FIELDS])
 {
     char *p = line;
 

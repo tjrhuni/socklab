@@ -113,10 +113,11 @@ static int split_host_port(const char *s, char *host, size_t hostlen, int *port)
     return *port < 0 ? -1 : 0;
 }
 
-/* 옵션 뒤의 값을 꺼낸다. 값이 없으면 NULL */
+/* 옵션 뒤의 값을 꺼낸다. 값이 없거나 다음 자리가 옵션(--로 시작)이면 NULL.
+ * "--record --delay 100" 이 "--delay" 라는 파일에 기록하는 일을 막는다 */
 static const char *take_value(int *i, int argc, char **argv)
 {
-    if (*i + 1 >= argc) {
+    if (*i + 1 >= argc || strncmp(argv[*i + 1], "--", 2) == 0) {
         return NULL;
     }
     *i += 1;
@@ -153,18 +154,12 @@ static void print_sock(const sl_sock_info *s)
     snprintf(recvq, sizeof(recvq), "%u", s->rx_queue);
 
     /* remote 가 받는 diag_to_text 한 줄과 같은 9칸으로 맞춰 같은 함수로 그린다 */
-    char *row[TABLE_FIELDS] = {
-        port,
-        (char *)diag_state_name(s->state),
-        pid,
-        (char *)(s->comm[0] ? s->comm : "-"),
-        local,
-        remote,
-        sendq,
-        recvq,
-        (char *)diag_cause_text(diag_explain(s)),
+    const char *row[TABLE_FIELDS] = {
+        port,   diag_state_name(s->state), pid,   s->comm[0] ? s->comm : "-",
+        local,  remote,                    sendq, recvq,
+        diag_cause_text(diag_explain(s)),
     };
-    table_row(stdout, row);
+    remote_table_row(stdout, row);
 }
 
 static int cmd_ports(int argc, char **argv)
@@ -189,7 +184,7 @@ static int cmd_ports(int argc, char **argv)
         return EXIT_FAIL;
     }
 
-    table_header(stdout);
+    remote_table_header(stdout);
     for (size_t i = 0; i < n; i++) {
         print_sock(&list[i]);
     }
@@ -206,8 +201,11 @@ static int cmd_kill(int argc, char **argv)
     if (port < 0) {
         return bad_usage("kill", "잘못된 포트: %s (1~65535)", argv[2]);
     }
-    if (argc > 4 || (argc == 4 && strcmp(argv[3], "-9") != 0)) {
+    if (argc >= 4 && strcmp(argv[3], "-9") != 0) {
         return bad_usage("kill", "알 수 없는 인자: %s", argv[3]);
+    }
+    if (argc > 4) {
+        return bad_usage("kill", "인자가 너무 많습니다: %s", argv[4]);
     }
     int force = argc == 4;
     return diag_kill_port((uint16_t)port, force) < 0 ? EXIT_FAIL : EXIT_OK;
@@ -285,8 +283,11 @@ static int cmd_replay(int argc, char **argv)
     if (split_host_port(argv[3], host, sizeof(host), &port) < 0) {
         return bad_usage("replay", "잘못된 대상 주소: %s (예: 127.0.0.1:8080)", argv[3]);
     }
-    if (argc > 5 || (argc == 5 && strcmp(argv[4], "--fast") != 0)) {
+    if (argc >= 5 && strcmp(argv[4], "--fast") != 0) {
         return bad_usage("replay", "알 수 없는 인자: %s", argv[4]);
+    }
+    if (argc > 5) {
+        return bad_usage("replay", "인자가 너무 많습니다: %s", argv[5]);
     }
     int keep_timing = argc != 5;
     return replay_run(argv[2], host, port, keep_timing) < 0 ? EXIT_FAIL : EXIT_OK;
@@ -381,7 +382,7 @@ static const command COMMANDS[] = {
      "                [--drop ms] [--show] [--record 파일]   중계하며 엿보기·나쁜 네트워크 재현",
      "socklab proxy 9000 127.0.0.1:8080 --delay 2000 --show"},
     {"replay", cmd_replay, "replay <파일> <호스트:포트> [--fast]   기록한 요청을 다시 보내기",
-     "socklab replay chat.rec 127.0.0.1:8080"},
+     "socklab replay chat.slrc 127.0.0.1:8080"},
     {"agent", cmd_agent, "agent [--port N] [--any] [--token 문자열]   원격 조회용 에이전트",
      "socklab agent --any --token abc"},
     {"remote", cmd_remote, "remote <호스트> [--port N] [--token 문자열]   원격 포트 조회",
