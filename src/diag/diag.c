@@ -31,27 +31,6 @@ const char *diag_cause_text(sl_cause c)
     }
 }
 
-int diag_watch_pid(pid_t pid, sl_sock_info **out, size_t *count)
-{
-    (void)pid;
-    (void)out;
-    (void)count;
-    return sl_not_implemented("diag_watch_pid");
-}
-
-sl_cause diag_explain(const sl_sock_info *s)
-{
-    (void)s;
-    return SL_CAUSE_NONE;
-}
-
-int diag_kill_port(uint16_t port, int force)
-{
-    (void)port;
-    (void)force;
-    return sl_not_implemented("diag_kill_port");
-}
-
 int diag_to_text(const sl_sock_info *s, char *buf, size_t len)
 {
     (void)s;
