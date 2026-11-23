@@ -1,7 +1,9 @@
 /* 진단 모듈 (담당: A) */
 #include "diag.h"
 
-#include "util.h"
+#include <errno.h>
+#include <stdio.h>
+#include <sys/socket.h>
 
 const char *diag_state_name(sl_tcp_state st)
 {
@@ -31,10 +33,37 @@ const char *diag_cause_text(sl_cause c)
     }
 }
 
+static void endpoint(char *out, size_t len, int family, const char *addr, uint16_t port)
+{
+    /* IPv6 주소에는 콜론이 들어 있어 포트와 헷갈리지 않게 대괄호로 감싼다 (화면 표와 같은 표기) */
+    if (family == AF_INET6) {
+        snprintf(out, len, "[%s]:%u", addr, (unsigned)port);
+    } else {
+        snprintf(out, len, "%s:%u", addr, (unsigned)port);
+    }
+}
+
+/* 원격 조회 한 줄: 포트, 상태, pid, 프로그램, 로컬, 상대, 보내기 대기, 받기 대기, 원인 (탭 9칸) */
 int diag_to_text(const sl_sock_info *s, char *buf, size_t len)
 {
-    (void)s;
-    (void)buf;
-    (void)len;
-    return sl_not_implemented("diag_to_text");
+    char local[SL_ADDR_LEN + 8];
+    char remote[SL_ADDR_LEN + 8];
+    char pid[16];
+
+    endpoint(local, sizeof(local), s->family, s->local_addr, s->local_port);
+    endpoint(remote, sizeof(remote), s->family, s->remote_addr, s->remote_port);
+    if (s->pid > 0) {
+        snprintf(pid, sizeof(pid), "%d", (int)s->pid);
+    } else {
+        snprintf(pid, sizeof(pid), "-");
+    }
+    int n = snprintf(buf, len, "%u	%s	%s	%s	%s	%s	%u	%u	%s", (unsigned)s->local_port,
+                     diag_state_name(s->state), pid, s->comm[0] != '\0' ? s->comm : "-", local, remote,
+                     s->tx_queue, s->rx_queue, diag_cause_text(diag_explain(s)));
+    if (n < 0 || (size_t)n >= len) {
+        /* 잘린 줄은 칸이 모자라 받는 쪽이 해석할 수 없으므로 실패로 돌려준다 */
+        errno = ERANGE;
+        return -1;
+    }
+    return n;
 }
