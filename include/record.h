@@ -26,7 +26,11 @@ typedef struct {
     uint8_t dir;         /* REC_* 값 */
     uint8_t pad[3];
     uint32_t len;        /* 뒤따르는 데이터 길이 */
+    uint32_t reserved;   /* 0. 컴파일러가 넣을 끝 패딩을 칸으로 드러낸다 */
 } rec_event;
+
+_Static_assert(sizeof(rec_header) == 8, "rec_header 는 8바이트");
+_Static_assert(sizeof(rec_event) == 24, "rec_event 는 24바이트");
 
 typedef struct rec_writer rec_writer;
 
