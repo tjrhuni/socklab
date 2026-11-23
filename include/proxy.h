@@ -30,8 +30,11 @@ typedef struct {
 /* 통계가 바뀔 때마다 중계 스레드에서 불린다. 화면 쪽은 여기서 복사만 하고 바로 돌아간다 */
 typedef void (*proxy_stats_cb)(const proxy_stats *st, void *user);
 
-/* 중계를 시작한다. proxy_stop() 이 불릴 때까지 돌아오지 않는다 */
+/* 중계를 시작한다. cb 는 NULL 이어도 된다. 실행 중에는 SIGINT 를 직접 받아 멈추고,
+ * 끝나면 원래 핸들러로 되돌린다. proxy_stop()·SIGINT 로 멈추면 0, 시작 실패면 -1 */
 int proxy_run(const proxy_opts *opts, proxy_stats_cb cb, void *user);
+
+/* 멈춤 표시만 남기므로 다른 스레드나 시그널 핸들러에서 불러도 된다 */
 void proxy_stop(void);
 
 #endif
