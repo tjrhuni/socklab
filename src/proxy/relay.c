@@ -14,6 +14,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "peek.h"
+#include "record.h"
+
 #define MAX_CONNS 64
 #define RELAY_BUF_SIZE 16384
 #define MAX_EVENTS 64
@@ -267,6 +270,10 @@ static int relay_read(relay_ctx *ctx, relay_conn *c, int side)
     p->len = (size_t)n;
     c->bytes[side] += (unsigned long long)n;
     ctx->total[side] += (unsigned long long)n;
+    if (ctx->opts->show_data) {
+        peek_print(c->id, side == SIDE_CLIENT ? REC_DIR_C2S : REC_DIR_S2C,
+                   (const unsigned char *)p->data, p->len);
+    }
     return flush_pending(c, dst);
 }
 

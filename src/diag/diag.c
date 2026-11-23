@@ -1,8 +1,6 @@
 /* 진단 모듈 (담당: A) */
 #include "diag.h"
 
-#include <stdio.h>
-
 #include "util.h"
 
 const char *diag_state_name(sl_tcp_state st)
@@ -31,21 +29,6 @@ const char *diag_cause_text(sl_cause c)
     default:
         return "-";
     }
-}
-
-int diag_list_sockets(sl_sock_info **out, size_t *count)
-{
-    (void)out;
-    (void)count;
-    return sl_not_implemented("diag_list_sockets");
-}
-
-int diag_find_port(uint16_t port, sl_sock_info **out, size_t *count)
-{
-    (void)port;
-    (void)out;
-    (void)count;
-    return sl_not_implemented("diag_find_port");
 }
 
 int diag_watch_pid(pid_t pid, sl_sock_info **out, size_t *count)
