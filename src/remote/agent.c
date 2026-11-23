@@ -3,6 +3,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -11,12 +12,15 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "diag.h"
 
 #define LISTEN_BACKLOG 16
 #define IDLE_TIMEOUT_SEC 30
+#define FD_RETRY_NS (100 * 1000 * 1000)
+#define LINE_TOO_LONG (-2)
 #define CMD_AUTH "AUTH "
 #define CMD_PORTS "PORTS"
 #define CMD_WATCH "WATCH "
@@ -69,7 +73,8 @@ static int send_line(int fd, const char *line)
     return send_all(fd, out, (size_t)n);
 }
 
-/* 개행 전까지를 line 에 담는다. 1: 한 줄, 0: 손님이 닫음·시간 초과, -1: 줄이 너무 김·오류 */
+/* 개행 전까지를 line 에 담는다. 1: 한 줄, 0: 손님이 닫음·시간 초과,
+ * LINE_TOO_LONG: 줄이 너무 김, -1: 읽기 오류 */
 static int read_line(line_reader *r, char *line, size_t cap)
 {
     for (;;) {
@@ -79,7 +84,7 @@ static int read_line(line_reader *r, char *line, size_t cap)
             /* nc 나 텔넷은 줄 끝에 \r\n 을 보내기도 한다 */
             size_t keep = (n > 0 && r->buf[n - 1] == '\r') ? n - 1 : n;
             if (keep >= cap) {
-                return -1;
+                return LINE_TOO_LONG;
             }
             memcpy(line, r->buf, keep);
             line[keep] = '\0';
@@ -88,7 +93,7 @@ static int read_line(line_reader *r, char *line, size_t cap)
             return 1;
         }
         if (r->len >= sizeof(r->buf)) {
-            return -1;
+            return LINE_TOO_LONG;
         }
         ssize_t got = read(r->fd, r->buf + r->len, sizeof(r->buf) - r->len);
         if (got < 0 && errno == EINTR) {
@@ -142,7 +147,7 @@ static int handle_watch(int fd, const char *arg)
 
     errno = 0;
     long pid = strtol(arg, &end, 10);
-    if (errno != 0 || end == arg || *end != '\0' || pid <= 0) {
+    if (errno != 0 || end == arg || *end != '\0' || pid <= 0 || pid > INT_MAX) {
         return send_line(fd, "ERR pid 가 올바르지 않습니다");
     }
     int rc = diag_watch_pid((pid_t)pid, &list, &n);
@@ -162,7 +167,8 @@ static void *serve_client(void *p)
         if (strncmp(line, CMD_AUTH, strlen(CMD_AUTH)) == 0) {
             const char *given = line + strlen(CMD_AUTH);
             if (arg->token != NULL && strcmp(given, arg->token) != 0) {
-                send_line(arg->fd, "ERR 토큰이 틀렸습니다");
+                /* 어차피 끊을 손님이라 보내기 실패는 따로 처리하지 않는다 */
+                (void)send_line(arg->fd, "ERR 토큰이 틀렸습니다");
                 break;
             }
             authed = 1;
@@ -185,8 +191,9 @@ static void *serve_client(void *p)
             break;
         }
     }
-    if (rc < 0) {
-        send_line(arg->fd, "ERR 줄이 너무 깁니다");
+    if (rc == LINE_TOO_LONG) {
+        /* 어차피 끊을 손님이라 보내기 실패는 따로 처리하지 않는다 */
+        (void)send_line(arg->fd, "ERR 줄이 너무 깁니다");
     }
     close(arg->fd);
     free(arg);
@@ -258,8 +265,32 @@ static int start_client(int cfd, const char *token)
         return -1;
     }
     /* 손님 스레드는 끝나면 스스로 정리되게 해서 join 할 필요가 없게 한다 */
-    pthread_detach(tid);
+    /* 방금 만든 스레드라 detach 는 실패하지 않는다 (ESRCH·EINVAL 이 생길 수 없음) */
+    (void)pthread_detach(tid);
     return 0;
+}
+
+/* 손님 한 명이 연결 도중 끊었거나(ECONNABORTED·EPROTO) 잠깐 자원이 모자란 경우는
+ * 에이전트를 끌 이유가 아니다. fd 가 바닥났으면 같은 오류가 바로 반복되므로 잠깐 쉰다 */
+static int accept_error_is_temporary(int err)
+{
+    struct timespec pause = {.tv_nsec = FD_RETRY_NS};
+
+    switch (err) {
+    case ECONNABORTED:
+    case EPROTO:
+        return 1;
+    case EMFILE:
+    case ENFILE:
+    case ENOBUFS:
+    case ENOMEM:
+        perror("accept");
+        /* 쉬는 도중 Ctrl+C 로 깨어나도 루프가 stop_requested 를 다시 보므로 괜찮다 */
+        (void)nanosleep(&pause, NULL);
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 int agent_run(int port, int bind_any, const char *token)
@@ -268,6 +299,12 @@ int agent_run(int port, int bind_any, const char *token)
     struct sigaction old_int;
     struct sigaction old_pipe;
     int rc = 0;
+
+    /* main 도 막지만, 외부에 열면서 토큰이 없으면 아무나 조회할 수 있으므로 여기서 한 번 더 막는다 */
+    if (bind_any && (token == NULL || token[0] == '\0')) {
+        fprintf(stderr, "--any 로 열 때는 비어 있지 않은 토큰이 필요합니다\n");
+        return -1;
+    }
 
     memset(&sa, 0, sizeof(sa));
     sigemptyset(&sa.sa_mask);
@@ -280,7 +317,8 @@ int agent_run(int port, int bind_any, const char *token)
     sa.sa_handler = SIG_IGN;
     if (sigaction(SIGPIPE, &sa, &old_pipe) < 0) {
         perror("sigaction");
-        sigaction(SIGINT, &old_int, NULL);
+        /* 직전에 성공한 설정을 되돌리는 것이라 실패하지 않는다 */
+        (void)sigaction(SIGINT, &old_int, NULL);
         return -1;
     }
     stop_requested = 0;
@@ -300,19 +338,24 @@ int agent_run(int port, int bind_any, const char *token)
             if (errno == EINTR) {
                 continue;
             }
+            if (accept_error_is_temporary(errno)) {
+                continue;
+            }
             perror("accept");
             rc = -1;
             break;
         }
         if (start_client(cfd, token) < 0) {
-            close(cfd);
+            /* 손님에게 아무것도 보내지 않은 소켓이라 닫기 실패는 할 일이 없다 */
+            (void)close(cfd);
         }
     }
     close(lfd);
     printf("에이전트 종료\n");
 
 out:
-    sigaction(SIGPIPE, &old_pipe, NULL);
-    sigaction(SIGINT, &old_int, NULL);
+    /* 시작할 때 받아 둔 핸들러로 되돌리는 것이라 실패하지 않는다 */
+    (void)sigaction(SIGPIPE, &old_pipe, NULL);
+    (void)sigaction(SIGINT, &old_int, NULL);
     return rc;
 }
