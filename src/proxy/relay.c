@@ -26,7 +26,7 @@
 #define LISTEN_BACKLOG 16
 #define ADDR_STR_LEN 64
 #define PORT_STR_LEN 16
-#define OPTS_STR_LEN 128
+#define OPTS_STR_LEN 512
 #define LISTEN_TAG 0
 #define TIMER_TAG 1
 #define TICK_MS 100
@@ -49,6 +49,7 @@ typedef struct {
     int used;
     unsigned id;
     int eof;                     /* 한쪽이 끊김. 남은 데이터를 다 보내면 닫는다 */
+    long long opened_ms;         /* 연결된 시각, shaper_now_ms 기준 */
     int fd[2];                   /* [SIDE_CLIENT], [SIDE_SERVER] */
     pending_buf out[2];          /* out[s]: fd[s] 로 아직 쓰지 못한 데이터 */
     shaper_queue q[2];           /* q[s]: fd[s] 로 보낼 때를 기다리는 데이터 (지연·속도 제한) */
@@ -63,6 +64,7 @@ typedef struct {
     int listen_fd;
     int epoll_fd;
     int timer_fd;
+    rec_writer *rec;             /* NULL 이면 기록하지 않음 */
     unsigned next_id;
     unsigned total_conns;
     unsigned long long total[2];
@@ -265,9 +267,27 @@ static void report_stats(relay_ctx *ctx, int force)
     ctx->stats_dirty = 0;
 }
 
+static void record_event(relay_ctx *ctx, const relay_conn *c, int dir, const void *data,
+                         size_t len)
+{
+    if (ctx->rec == NULL) {
+        return;
+    }
+    if (rec_write(ctx->rec, c->id, dir, data, len) < 0) {
+        /* 디스크가 차는 등으로 기록이 실패해도 중계 자체는 계속한다 */
+        err_msg("기록 실패: %s (기록을 멈춥니다)\n", strerror(errno));
+        rec_close(ctx->rec);
+        ctx->rec = NULL;
+    }
+}
+
 static void note_data(relay_ctx *ctx, relay_conn *c, int side, size_t len)
 {
     proxy_stats *st = &ctx->st;
+    int dir = side == SIDE_CLIENT ? REC_DIR_C2S : REC_DIR_S2C;
+
+    /* 지연을 걸어도 원래 시각이 남도록 보낼 때가 아니라 읽은 순간에 기록한다 */
+    record_event(ctx, c, dir, ctx->rbuf, len);
 
     c->bytes[side] += len;
     ctx->total[side] += len;
@@ -276,7 +296,7 @@ static void note_data(relay_ctx *ctx, relay_conn *c, int side, size_t len)
     memcpy(st->last_data, ctx->rbuf, st->last_len);
     ctx->stats_dirty = 1;
     if (ctx->opts->show_data && !quiet) {
-        peek_print(c->id, side == SIDE_CLIENT ? REC_DIR_C2S : REC_DIR_S2C, ctx->rbuf, len);
+        peek_print(c->id, dir, ctx->rbuf, len);
     }
 }
 
@@ -354,6 +374,7 @@ static void close_conn(relay_ctx *ctx, int slot)
         }
         shaper_clear(&c->q[s]);
     }
+    record_event(ctx, c, REC_CLOSE, NULL, 0);
     out_msg("[#%u] 종료 (C→S %lluB, S→C %lluB)\n", c->id, c->bytes[SIDE_CLIENT],
             c->bytes[SIDE_SERVER]);
     c->used = 0;
@@ -497,14 +518,20 @@ static void on_tick(relay_ctx *ctx)
     if (read(ctx->timer_fd, &expirations, sizeof(expirations)) < 0 && errno != EAGAIN) {
         err_sys("read");
     }
-    if (!ctx->shaping) {
-        return;
-    }
     now = shaper_now_ms();
     for (int i = 0; i < MAX_CONNS; i++) {
         relay_conn *c = &ctx->conns[i];
+        int drop_ms = ctx->opts->drop_after_ms;
         int rc = 0;
         if (!c->used) {
+            continue;
+        }
+        if (drop_ms > 0 && now - c->opened_ms >= drop_ms) {
+            out_msg("[#%u] 강제 끊김 (%dms)\n", c->id, drop_ms);
+            close_conn(ctx, i);
+            continue;
+        }
+        if (!ctx->shaping) {
             continue;
         }
         for (int s = 0; s < 2 && rc == 0; s++) {
@@ -549,6 +576,8 @@ static void open_conn(relay_ctx *ctx, int slot, int cfd, const char *caddr)
         return;
     }
     c->used = 1;
+    c->opened_ms = shaper_now_ms();
+    record_event(ctx, c, REC_OPEN, NULL, 0);
     ctx->total_conns++;
     ctx->st.active_conns++;
     ctx->stats_dirty = 1;
@@ -640,17 +669,36 @@ static int watch_fd(relay_ctx *ctx, int fd, uint64_t tag)
     return 0;
 }
 
+__attribute__((format(printf, 3, 4))) static void append_opt(char *buf, size_t size,
+                                                           const char *fmt, ...)
+{
+    size_t used = strlen(buf);
+    va_list ap;
+
+    if (used > 0) {
+        snprintf(buf + used, size - used, ", ");
+        used = strlen(buf);
+    }
+    va_start(ap, fmt);
+    vsnprintf(buf + used, size - used, fmt, ap);
+    va_end(ap);
+}
+
 static void print_start(const proxy_opts *o)
 {
     char extra[OPTS_STR_LEN] = "";
-    size_t used = 0;
 
     if (o->delay_ms > 0) {
-        used += (size_t)snprintf(extra + used, sizeof(extra) - used, "지연 %dms", o->delay_ms);
+        append_opt(extra, sizeof(extra), "지연 %dms", o->delay_ms);
     }
-    if (o->rate_bps > 0 && used < sizeof(extra)) {
-        snprintf(extra + used, sizeof(extra) - used, "%s속도 %dB/s", used > 0 ? ", " : "",
-                 o->rate_bps);
+    if (o->rate_bps > 0) {
+        append_opt(extra, sizeof(extra), "속도 %dB/s", o->rate_bps);
+    }
+    if (o->drop_after_ms > 0) {
+        append_opt(extra, sizeof(extra), "끊김 %dms", o->drop_after_ms);
+    }
+    if (o->record_path != NULL) {
+        append_opt(extra, sizeof(extra), "기록 %s", o->record_path);
     }
     out_msg("중계 시작: 0.0.0.0:%d → %s:%d%s%s%s\n", o->listen_port, o->target_host,
             o->target_port, extra[0] ? " (" : "", extra, extra[0] ? ")" : "");
@@ -708,10 +756,18 @@ int proxy_run(const proxy_opts *opts, proxy_stats_cb cb, void *user)
     if (watch_fd(ctx, ctx->listen_fd, LISTEN_TAG) < 0) {
         goto out;
     }
-    /* 큐를 비우는 일과 미뤄 둔 통계 알림은 100ms 마다 울리는 타이머가 맡는다 */
-    if (ctx->shaping || cb != NULL) {
+    /* 큐 비우기, 강제 끊김 검사, 미뤄 둔 통계 알림은 100ms 마다 울리는 타이머가 맡는다 */
+    if (ctx->shaping || opts->drop_after_ms > 0 || cb != NULL) {
         ctx->timer_fd = open_timer();
         if (ctx->timer_fd < 0 || watch_fd(ctx, ctx->timer_fd, TIMER_TAG) < 0) {
+            goto out;
+        }
+    }
+    /* 포트를 열 수 없을 때 기존 기록 파일을 지우지 않게 가장 마지막에 연다 */
+    if (opts->record_path != NULL) {
+        ctx->rec = rec_open(opts->record_path);
+        if (ctx->rec == NULL) {
+            err_msg("기록 파일을 열 수 없습니다: %s: %s\n", opts->record_path, strerror(errno));
             goto out;
         }
     }
@@ -722,6 +778,7 @@ int proxy_run(const proxy_opts *opts, proxy_stats_cb cb, void *user)
 
 out:
     saved_errno = errno;
+    rec_close(ctx->rec);
     if (ctx->timer_fd >= 0) {
         close(ctx->timer_fd);
     }
