@@ -8,8 +8,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "util.h"
-
 struct rec_writer {
     int fd;
     long long start_us; /* rec_open 시각, 단조 시계 기준 마이크로초 */
@@ -105,13 +103,4 @@ void rec_close(rec_writer *w)
     }
     close(w->fd);
     free(w);
-}
-
-int replay_run(const char *path, const char *host, int port, int keep_timing)
-{
-    (void)path;
-    (void)host;
-    (void)port;
-    (void)keep_timing;
-    return sl_not_implemented("replay_run");
 }
