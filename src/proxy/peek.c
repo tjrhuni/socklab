@@ -6,6 +6,7 @@
 #include "record.h"
 
 #define PEEK_HEX_MAX 256
+#define PEEK_TEXT_MAX 256
 #define HEX_PER_LINE 16
 
 static const char *dir_name(int dir)
@@ -55,9 +56,23 @@ static int is_text(const unsigned char *data, size_t len)
     return 1;
 }
 
+/* 텍스트를 max 바이트 안에서 자를 위치. UTF-8 글자 중간에서 자르면 깨진 글자가 찍히므로
+ * 이어지는 바이트(10xxxxxx)가 아닌 곳까지 물러선다 */
+static size_t text_cut(const unsigned char *data, size_t len, size_t max)
+{
+    size_t cut = len < max ? len : max;
+
+    while (cut > 0 && cut < len && (data[cut] & 0xC0) == 0x80) {
+        cut--;
+    }
+    return cut;
+}
+
 static void print_text(const unsigned char *data, size_t len)
 {
-    for (size_t i = 0; i < len; i++) {
+    size_t shown = text_cut(data, len, PEEK_TEXT_MAX);
+
+    for (size_t i = 0; i < shown; i++) {
         switch (data[i]) {
         case '\n':
             fputs("\\n", stdout);
@@ -72,6 +87,9 @@ static void print_text(const unsigned char *data, size_t len)
             putchar(data[i]);
             break;
         }
+    }
+    if (shown < len) {
+        printf("… (총 %zu바이트)", len);
     }
     putchar('\n');
 }

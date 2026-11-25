@@ -230,6 +230,7 @@ static int cmd_watch(int argc, char **argv)
 static int cmd_proxy(int argc, char **argv)
 {
     proxy_opts o;
+    int use_ui = 0;
     memset(&o, 0, sizeof(o));
 
     if (argc < 4) {
@@ -250,6 +251,10 @@ static int cmd_proxy(int argc, char **argv)
             o.show_data = 1;
             continue;
         }
+        if (strcmp(opt, "--ui") == 0) {
+            use_ui = 1;
+            continue;
+        }
         if (strcmp(opt, "--delay") == 0) {
             num = &o.delay_ms;
         } else if (strcmp(opt, "--rate") == 0) {
@@ -268,6 +273,11 @@ static int cmd_proxy(int argc, char **argv)
         } else if (parse_nonneg(val, num) < 0) {
             return bad_usage("proxy", "%s 값이 잘못되었습니다: %s (0 이상의 정수)", opt, val);
         }
+    }
+    if (use_ui) {
+        /* --show 는 터미널에 줄을 찍어 ncurses 화면을 깨므로 화면 모드에서는 끈다 */
+        o.show_data = 0;
+        return ui_proxy(&o) < 0 ? EXIT_FAIL : EXIT_OK;
     }
     return proxy_run(&o, NULL, NULL) < 0 ? EXIT_FAIL : EXIT_OK;
 }
@@ -379,8 +389,9 @@ static const command COMMANDS[] = {
      "socklab watch 4321"},
     {"proxy", cmd_proxy,
      "proxy <듣는포트> <호스트:포트> [--delay ms] [--rate 바이트/초]\n"
-     "                [--drop ms] [--show] [--record 파일]   중계하며 엿보기·나쁜 네트워크 재현",
-     "socklab proxy 9000 127.0.0.1:8080 --delay 2000 --show"},
+     "                [--drop ms] [--show] [--record 파일] [--ui]\n"
+     "                                             중계하며 엿보기·나쁜 네트워크 재현",
+     "socklab proxy 9000 127.0.0.1:8080 --delay 2000 --ui"},
     {"replay", cmd_replay, "replay <파일> <호스트:포트> [--fast]   기록한 요청을 다시 보내기",
      "socklab replay chat.slrc 127.0.0.1:8080"},
     {"agent", cmd_agent, "agent [--port N] [--any] [--token 문자열]   원격 조회용 에이전트",
