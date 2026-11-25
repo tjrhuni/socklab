@@ -24,7 +24,6 @@
 #define FIRST_ROW 2
 #define QUIT_HINT "q: 종료"
 #define QUIT_HINT_WIDTH 8
-#define FAKE_COUNT 4
 
 enum { PAIR_LISTEN = 1, PAIR_ESTAB, PAIR_WAIT };
 
@@ -50,47 +49,6 @@ static int install_sigint(struct sigaction *old)
         perror("sigaction");
         return -1;
     }
-    return 0;
-}
-
-/* TODO(C, H4): diag_watch_pid 로 교체 */
-static int fake_watch_pid(pid_t pid, sl_sock_info **out, size_t *count)
-{
-    static const struct {
-        sl_tcp_state state;
-        const char *laddr;
-        uint16_t lport;
-        const char *raddr;
-        uint16_t rport;
-        unsigned int tx;
-        unsigned int rx;
-    } rows[FAKE_COUNT] = {
-        {SL_TCP_LISTEN, "0.0.0.0", 8080, "0.0.0.0", 0, 0, 0},
-        {SL_TCP_ESTABLISHED, "127.0.0.1", 8080, "127.0.0.1", 51234, 0, 12},
-        {SL_TCP_CLOSE_WAIT, "127.0.0.1", 8080, "127.0.0.1", 51240, 0, 0},
-        {SL_TCP_TIME_WAIT, "127.0.0.1", 8080, "127.0.0.1", 51188, 0, 0},
-    };
-
-    sl_sock_info *list = calloc(FAKE_COUNT, sizeof(*list));
-    if (list == NULL) {
-        return -1;
-    }
-    for (size_t i = 0; i < FAKE_COUNT; i++) {
-        sl_sock_info *s = &list[i];
-        s->family = AF_INET;
-        snprintf(s->local_addr, sizeof(s->local_addr), "%s", rows[i].laddr);
-        s->local_port = rows[i].lport;
-        snprintf(s->remote_addr, sizeof(s->remote_addr), "%s", rows[i].raddr);
-        s->remote_port = rows[i].rport;
-        s->state = rows[i].state;
-        s->tx_queue = rows[i].tx;
-        s->rx_queue = rows[i].rx;
-        s->pid = pid;
-        s->pgid = pid;
-        snprintf(s->comm, sizeof(s->comm), "chat_server");
-    }
-    *out = list;
-    *count = FAKE_COUNT;
     return 0;
 }
 
@@ -214,13 +172,22 @@ int ui_watch(pid_t pid)
     sl_sock_info *list = NULL;
     size_t n = 0;
     int ended = 0;
+    int first = 1;
     int rc = 0;
 
-    if (!process_alive(pid)) {
-        fprintf(stderr, "pid %d 프로세스가 없습니다\n", (int)pid);
+    /* 화면을 열기 전에 한 번 받아 보아, 볼 수 없는 프로세스면 터미널에 바로 이유를 알린다 */
+    if (diag_watch_pid(pid, &list, &n) < 0) {
+        if (errno == EACCES) {
+            fprintf(stderr, "pid %d 는 다른 사용자의 프로세스라 소켓을 볼 수 없습니다\n", (int)pid);
+        } else if (errno == ENOENT) {
+            fprintf(stderr, "pid %d 프로세스가 없습니다\n", (int)pid);
+        } else {
+            fprintf(stderr, "pid %d 의 소켓을 읽을 수 없습니다: %s\n", (int)pid, strerror(errno));
+        }
         return -1;
     }
     if (install_sigint(&old_sigint) < 0) {
+        free(list);
         return -1;
     }
     got_sigint = 0;
@@ -238,14 +205,20 @@ int ui_watch(pid_t pid)
      * 창 크기가 바뀌면 ncurses 가 SIGWINCH 를 받아 KEY_RESIZE 로 알려 주고,
      * 그때는 기다리지 않고 바로 다시 그린다. */
     while (!got_sigint) {
-        if (!ended) {
-            free(list);
-            list = NULL;
-            n = 0;
-            if (!process_alive(pid) || fake_watch_pid(pid, &list, &n) < 0) {
+        /* 첫 바퀴는 위에서 받은 목록을 그대로 그리고, 그 뒤로는 1초마다 새로 받는다 */
+        if (!ended && !first) {
+            sl_sock_info *fresh = NULL;
+            size_t fresh_n = 0;
+            if (!process_alive(pid) || diag_watch_pid(pid, &fresh, &fresh_n) < 0) {
+                /* 끝난 뒤에도 마지막으로 본 소켓을 남겨 두어 무엇이 열려 있었는지 보이게 한다 */
                 ended = 1;
+            } else {
+                free(list);
+                list = fresh;
+                n = fresh_n;
             }
         }
+        first = 0;
         draw_table(pid, list, n, ended);
 
         int ch = getch();
