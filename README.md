@@ -2,7 +2,7 @@
 
 소켓 프로그램에 무슨 일이 벌어지는지 보여 주고, 나쁜 네트워크에서도 버티는지 시험하는 개발 도구.
 
-ELEC462 System Programming 팀 프로젝트 · Team __ · 양석훈, 이상민, 황준혁
+ELEC462 System Programming 팀 프로젝트 · Team 3 · 양석훈, 이상민, 황준혁
 
 ## 빌드
 
