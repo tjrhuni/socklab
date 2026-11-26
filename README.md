@@ -2,7 +2,7 @@
 
 소켓 프로그램에 무슨 일이 벌어지는지 보여 주고, 나쁜 네트워크에서도 버티는지 시험하는 개발 도구.
 
-ELEC462 System Programming 팀 프로젝트 · Team 3 · 양석훈, 이상민, 황준혁
+ELEC462 System Programming 팀 프로젝트 · Team 4 · 양석훈, 이상민, 황준혁
 
 ## 빌드
 
@@ -261,18 +261,16 @@ TCP 로 한 줄씩 주고받는다. 줄 끝은 `\n` 이고(`\r\n` 도 받는다)
 
 ## 사용한 시스템 콜
 
-| 분류 | 시스템 콜·라이브러리 | 쓰는 곳 |
+man 2 에 있는 시스템 콜 34개를 쓴다.
+
+| 분류 | 시스템 콜 | 쓰는 곳 |
 |---|---|---|
-| 소켓 | `socket` `setsockopt` `getsockopt` `bind` `listen` `accept` `connect` `shutdown` | 중계, 원격 에이전트·클라이언트, 재생, 데모 |
-| 입출력 | `read` `write` `send` `close` `open` `lseek` | 전부 |
-| 이름 찾기 | `getaddrinfo` `getnameinfo` | 중계, 재생, 원격 클라이언트, 데모 |
-| 다중화 | `epoll_create1` `epoll_ctl` `epoll_wait` `poll` `fcntl(O_NONBLOCK)` | 중계(epoll), 원격 클라이언트·데모(poll) |
-| 타이머·시간 | `timerfd_create` `timerfd_settime` `clock_gettime` `nanosleep` | 중계(지연·속도·끊김), 재생, 원격 클라이언트, 정리 |
-| 시그널 | `sigaction` `signal` `kill` `pthread_sigmask` | `Ctrl+C` 처리, `SIGPIPE` 무시, 프로세스 그룹 정리 |
-| 프로세스 | `getpgid` `getpid` `fork` | 원인 판정·그룹 정리, 데모 |
-| `/proc` | `opendir` `readdir` `closedir` `readlink` | 소켓 주인 찾기(`/proc/<pid>/fd`) |
-| 스레드 | `pthread_create` `pthread_join` `pthread_detach` `pthread_mutex_lock` `pthread_mutex_unlock` | 원격 에이전트, `proxy --ui` |
-| 화면 | ncurses (`initscr` `getch` `timeout` `endwin` …) | `watch`, `proxy --ui` |
+| 소켓 | `socket` `setsockopt` `getsockopt` `bind` `listen` `accept` `connect` `shutdown` `send` | 중계, 원격 에이전트·클라이언트, 재생, 데모 |
+| 입출력 | `read` `write` `open` `close` `lseek` `fcntl` `readlink` | 전부, `/proc/<pid>/fd` 읽기 |
+| 다중화·시간 | `epoll_create1` `epoll_ctl` `epoll_wait` `poll` `timerfd_create` `timerfd_settime` `clock_gettime` `nanosleep` `time` | 중계(epoll·지연·속도·끊김), 원격 클라이언트·데모(poll), 재생, 정리 |
+| 시그널·프로세스 | `sigaction` `signal` `kill` `getpid` `getpgid` `getpgrp` `getuid` `fork` `_exit` | `Ctrl+C` 처리, `SIGPIPE` 무시, 그룹 정리, 원인 판정, 데모 |
+
+시스템 콜이 아닌 라이브러리 함수로는 `getaddrinfo` `getnameinfo`(이름 찾기), `opendir` `readdir` `closedir`(`/proc` 훑기), `pthread_create` `pthread_join` `pthread_detach` `pthread_mutex_lock` `pthread_mutex_unlock` `pthread_sigmask`(원격 에이전트, `proxy --ui`), ncurses(`watch`, `proxy --ui`)를 쓴다.
 
 주석과 빈 줄을 뺀 코드는 `src/` 3,400여 줄, `demo/` 360여 줄이다.
 
