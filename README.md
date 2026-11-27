@@ -261,14 +261,14 @@ TCP 로 한 줄씩 주고받는다. 줄 끝은 `\n` 이고(`\r\n` 도 받는다)
 
 ## 사용한 시스템 콜
 
-man 2 에 있는 시스템 콜 34개를 쓴다.
+man 2 에 있는 시스템 콜 35개를 쓴다.
 
 | 분류 | 시스템 콜 | 쓰는 곳 |
 |---|---|---|
 | 소켓 | `socket` `setsockopt` `getsockopt` `bind` `listen` `accept` `connect` `shutdown` `send` | 중계, 원격 에이전트·클라이언트, 재생, 데모 |
 | 입출력 | `read` `write` `open` `close` `lseek` `fcntl` `readlink` | 전부, `/proc/<pid>/fd` 읽기 |
 | 다중화·시간 | `epoll_create1` `epoll_ctl` `epoll_wait` `poll` `timerfd_create` `timerfd_settime` `clock_gettime` `nanosleep` `time` | 중계(epoll·지연·속도·끊김), 원격 클라이언트·데모(poll), 재생, 정리 |
-| 시그널·프로세스 | `sigaction` `signal` `kill` `getpid` `getpgid` `getpgrp` `getuid` `fork` `_exit` | `Ctrl+C` 처리, `SIGPIPE` 무시, 그룹 정리, 원인 판정, 데모 |
+| 시그널·프로세스 | `sigaction` `signal` `kill` `getpid` `getpgid` `getpgrp` `getuid` `fork` `pause` `_exit` | `Ctrl+C` 처리, `SIGPIPE` 무시, 그룹 정리, 원인 판정, 데모(자식 대기) |
 
 시스템 콜이 아닌 라이브러리 함수로는 `getaddrinfo` `getnameinfo`(이름 찾기), `opendir` `readdir` `closedir`(`/proc` 훑기), `pthread_create` `pthread_join` `pthread_detach` `pthread_mutex_lock` `pthread_mutex_unlock` `pthread_sigmask`(원격 에이전트, `proxy --ui`), ncurses(`watch`, `proxy --ui`)를 쓴다.
 
