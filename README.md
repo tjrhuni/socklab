@@ -2,7 +2,7 @@
 
 소켓 프로그램에 무슨 일이 벌어지는지 보여 주고, 나쁜 네트워크에서도 버티는지 시험하는 개발 도구.
 
-ELEC462 System Programming 팀 프로젝트 · Team __ · 양석훈, 이상민, 황준혁
+ELEC462 System Programming 팀 프로젝트 · Team 4 · 양석훈, 이상민, 황준혁
 
 ## 빌드
 
@@ -21,10 +21,27 @@ make demo     # 데모용 채팅 프로그램
 | `socklab ports [포트]` | 포트 점유 현황과 원인 |
 | `socklab kill <포트> [-9]` | 포트를 잡은 프로세스 그룹 정리 |
 | `socklab watch <pid>` | 프로그램의 연결 상태 실시간 보기 |
-| `socklab proxy <듣는포트> <호스트:포트> [--delay ms] [--rate 바이트/초] [--drop ms] [--show] [--record 파일]` | 중계, 데이터 엿보기, 나쁜 네트워크 재현, 기록 |
+| `socklab proxy <듣는포트> <호스트:포트> [--delay ms] [--rate 바이트/초] [--drop ms] [--show] [--record 파일] [--ui]` | 중계, 데이터 엿보기, 나쁜 네트워크 재현, 기록, 실시간 화면 |
 | `socklab replay <파일> <호스트:포트> [--fast]` | 기록한 데이터를 서버에 다시 보내기 |
 | `socklab agent [--port N] [--any] [--token 문자열]` | 원격 조회용 에이전트 실행 |
 | `socklab remote <호스트> [--port N] [--token 문자열]` | 원격 서버의 포트·연결 조회 |
+| `socklab help` | 명령별 사용법과 예시 |
+
+인자가 틀리면 무엇이 틀렸는지 한 줄과 그 명령의 사용법을 보여 준다. 종료 코드는 성공 `0`, 실행 실패 `1`, 사용법 오류 `2` 다.
+
+```
+$ ./socklab watch 12abc
+잘못된 pid: 12abc (1 이상의 정수)
+사용법:
+  socklab watch <pid>                  프로그램의 연결 상태 실시간 보기
+      예: socklab watch 4321
+$ echo $?
+2
+```
+
+## 시연
+
+터미널 서너 개로 따라 하는 데모 시나리오 3개(나쁜 네트워크, 포트 충돌, 기록 재생)는 [demo/시나리오.md](demo/시나리오.md) 에 있다.
 
 ## 기능별 설명
 
@@ -74,6 +91,41 @@ $ ./socklab kill 8080
 ### 2. 연결 상태 실시간 보기 (A 양석훈 · C 황준혁)
 
 데이터는 진단 모듈의 `diag_watch_pid()` 가 만든다. 그 프로세스의 `/proc/<pid>/fd` 에서 소켓 inode 를 모은 뒤, 전체 소켓 목록에서 그 inode 의 소켓만 남긴다. 없는 프로세스면 `ENOENT`, 다른 사용자의 프로세스면 `EACCES` 로 실패한다.
+
+화면은 `socklab watch <pid>` 가 ncurses 로 그린다. 1초마다 목록을 다시 받아 표를 새로 그린다.
+
+```
+ socklab watch · pid 4321 (chat_server) · 소켓 3개 · 14:02:31            q: 종료
+ STATE        LOCAL                 REMOTE                 SEND-Q  RECV-Q
+ LISTEN       0.0.0.0:8080          0.0.0.0:0                   0       0
+ ESTABLISHED  127.0.0.1:8080        127.0.0.1:51234             0      12
+ ESTABLISHED  127.0.0.1:8080        127.0.0.1:51240             0       0
+```
+
+손님이 붙으면 ESTABLISHED 줄이 생기고 끊으면 1초 안에 사라진다. 상태마다 색이 다르다(LISTEN 초록, ESTABLISHED 하늘, TIME_WAIT·CLOSE_WAIT 노랑). 프로세스가 끝나면 마지막으로 본 소켓을 남긴 채 `프로세스가 끝났습니다. q 로 나가기` 를 띄운다.
+
+**동작 방식 (C)**
+
+1. 화면을 열기 전에 `diag_watch_pid()` 를 한 번 불러 본다. 없는 프로세스나 다른 사용자의 프로세스면 터미널에 이유를 알리고 종료 코드 1 로 끝난다.
+2. `timeout(1000)` 을 걸어 두면 `getch()` 가 키를 최대 1초 기다렸다가 돌아온다. 그래서 루프 한 바퀴가 곧 한 번의 갱신이다. 그 사이 `q` 를 누르면 바로 끝난다.
+3. 창 크기가 바뀌면 ncurses 가 `SIGWINCH` 를 받아 `KEY_RESIZE` 로 알려 주고, 기다리지 않고 바로 다시 그린다. 좁은 창에서는 줄을 넘기지 않고 창 너비에서 자른다.
+4. `Ctrl+C` 에 그냥 죽으면 `endwin()` 을 못 불러 터미널이 깨진다. `sigaction` 으로 `SIGINT` 를 받아 표시만 해 두고(`SA_RESTART` 없이), 루프에서 정상으로 빠져나와 `endwin()` 을 부른다.
+5. 표 머리는 영어로 쓴다. 한글은 한 글자가 두 칸이라 열이 어긋나기 때문이다.
+
+**중계 실시간 화면 (`proxy --ui`, C)**
+
+```
+$ ./socklab proxy 9000 127.0.0.1:8080 --delay 2000 --ui
+ socklab proxy · 0.0.0.0:9000 → 127.0.0.1:8080 · 지연 2000ms              q: 종료
+ 연결 1개    C→S 26B    S→C 46B
+ 마지막 데이터 (S→C): [1] 안녕하세요 여러분
+```
+
+1. `pthread_create` 로 중계(`proxy_run`)를 다른 스레드에서 돌린다. 중계는 `epoll` 로 쉬지 않고 돌아야 하고, 화면은 0.2초마다 다시 그려야 하기 때문이다.
+2. 중계 스레드는 통계가 바뀔 때마다 콜백을 부른다. 콜백은 화면을 그리지 않고, `pthread_mutex` 로 잠근 공유 구조체에 복사만 하고 바로 돌아간다. 두 스레드가 같은 값을 동시에 읽고 쓰면 반쯤 바뀐 값을 볼 수 있기 때문이다.
+3. ncurses 는 스레드에 안전하지 않으므로 화면 함수는 메인 스레드에서만 부른다. 메인 스레드는 0.2초마다 잠그고 복사한 값으로 그린다.
+4. `q` 는 `proxy_stop()` → `pthread_join` → `endwin()` 순서로 끝낸다. `Ctrl+C` 는 중계가 직접 받아 멈추고, 화면은 중계 스레드가 끝난 것을 보고 닫는다.
+5. 마지막 데이터의 제어 문자(ESC 등)는 `.` 로 바꾸고, 128바이트에서 잘려 끝에 남은 반쪽 한글은 버린다. `--ui` 에서는 `--show` 출력이 화면을 깨므로 끈다.
 
 ### 3. 데이터 엿보기 (B, 이상민)
 
@@ -171,11 +223,56 @@ $ ./socklab replay chat.slrc 127.0.0.1:8080
 
 ### 6. 원격 조회 (C, 황준혁)
 
+실습 서버에서 에이전트를 띄워 두면, 노트북에서 그 서버의 포트·연결 상태를 `ports` 와 같은 표로 볼 수 있다.
+
+```
+# 서버
+$ ./socklab agent --any --token abc
+에이전트 시작: 0.0.0.0:7070 (토큰 사용)
+
+# 노트북
+$ ./socklab remote 192.168.0.10 --token abc
+PORT   STATE        PID     PROGRAM          LOCAL                 REMOTE                SEND-Q RECV-Q  원인
+8080   LISTEN       4321    chat_server      0.0.0.0:8080          0.0.0.0:0                  0      0  프로세스가 사용 중
+```
+
+**프로토콜**
+
+TCP 로 한 줄씩 주고받는다. 줄 끝은 `\n` 이고(`\r\n` 도 받는다), 한 줄은 512바이트까지다. `nc 127.0.0.1 7070` 으로 직접 쳐 볼 수 있다.
+
+| 요청 | 응답 |
+|---|---|
+| `AUTH <토큰>` | `OK`, 틀리면 `ERR 토큰이 틀렸습니다` 뒤 끊음 |
+| `PORTS` | 소켓마다 탭으로 나눈 9칸 한 줄(`diag_to_text`) … 마지막에 `END` |
+| `WATCH <pid>` | 그 프로세스의 소켓만 같은 형식으로 … `END` |
+| `QUIT` | 끊음 |
+
+실패하면 `ERR <이유>` 한 줄을 보낸다. 토큰을 건 에이전트에 `AUTH` 없이 물으면 `ERR 먼저 AUTH 하세요` 가 온다.
+
+**동작 방식**
+
+1. 에이전트는 기본으로 `127.0.0.1` 에만 연다. `--any` 로 모든 주소에 열 때는 `--token` 이 없으면 시작하지 않는다. 같은 PC 가 아니면 아무나 서버의 프로세스 목록을 볼 수 없게 하기 위해서다.
+2. `accept` 로 손님이 붙을 때마다 `pthread_create` 로 스레드를 하나씩 만든다. 한 손님이 느려도 다른 손님은 기다리지 않는다. `pthread_detach` 를 해 두어 끝난 스레드는 스스로 정리된다.
+3. 손님 소켓에 `SO_RCVTIMEO` 로 30초를 걸어, 말이 없는 손님은 `read` 가 시간 초과로 돌아와 끊는다.
+4. 손님이 연결 도중 끊거나(`ECONNABORTED`) fd 가 잠깐 바닥나도(`EMFILE`) 에이전트는 꺼지지 않는다. fd 가 바닥났을 때는 0.1초 쉬고 다시 받는다.
+5. 손님 스레드는 `pthread_sigmask` 로 `SIGINT` 를 막은 채 만든다. 그래서 `Ctrl+C` 는 항상 `accept` 중인 메인 스레드로 가서 에이전트가 바로 끝난다. 손님이 끊겨도 `send` 에 `MSG_NOSIGNAL` 을 주어 `SIGPIPE` 로 죽지 않는다.
+6. 클라이언트는 `getaddrinfo` 로 주소를 찾고, 소켓을 논블로킹으로 바꾼 뒤 `connect` 한다. `EINPROGRESS` 가 오면 `poll` 로 연결이 끝나기를 기다리는데, 주소가 여러 개여도 전체 5초가 넘으면 포기한다. 그냥 `connect` 하면 응답 없는 서버 앞에서 몇십 초씩 멈추기 때문이다. 결과가 맞는지는 `getsockopt(SO_ERROR)` 로 확인한다.
+7. 받은 줄은 `ports` 와 같은 함수(`src/remote/table.c`)로 그려서 두 명령의 표가 글자 하나까지 같다.
+
 ## 사용한 시스템 콜
 
-| 시스템 콜 | 쓰는 곳 |
-|---|---|
-| | |
+man 2 에 있는 시스템 콜 35개를 쓴다.
+
+| 분류 | 시스템 콜 | 쓰는 곳 |
+|---|---|---|
+| 소켓 | `socket` `setsockopt` `getsockopt` `bind` `listen` `accept` `connect` `shutdown` `send` | 중계, 원격 에이전트·클라이언트, 재생, 데모 |
+| 입출력 | `read` `write` `open` `close` `lseek` `fcntl` `readlink` | 전부, `/proc/<pid>/fd` 읽기 |
+| 다중화·시간 | `epoll_create1` `epoll_ctl` `epoll_wait` `poll` `timerfd_create` `timerfd_settime` `clock_gettime` `nanosleep` `time` | 중계(epoll·지연·속도·끊김), 원격 클라이언트·데모(poll), 재생, 정리 |
+| 시그널·프로세스 | `sigaction` `signal` `kill` `getpid` `getpgid` `getpgrp` `getuid` `fork` `pause` `_exit` | `Ctrl+C` 처리, `SIGPIPE` 무시, 그룹 정리, 원인 판정, 데모(자식 대기) |
+
+시스템 콜이 아닌 라이브러리 함수로는 `getaddrinfo` `getnameinfo`(이름 찾기), `opendir` `readdir` `closedir`(`/proc` 훑기), `pthread_create` `pthread_join` `pthread_detach` `pthread_mutex_lock` `pthread_mutex_unlock` `pthread_sigmask`(원격 에이전트, `proxy --ui`), ncurses(`watch`, `proxy --ui`)를 쓴다.
+
+주석과 빈 줄을 뺀 코드는 `src/` 3,400여 줄, `demo/` 360여 줄이다.
 
 ## 폴더 구조
 
@@ -188,7 +285,7 @@ src/proxy/      중계·기록·재생 (B)
 src/ui/         ncurses 화면 (C)
 src/remote/     원격 조회 (C)
 demo/           데모용 프로그램과 시나리오 (A)
-docs/           파일 형식, 프로토콜 설명
+docs/           기록 파일 형식
 ```
 
 ## 역할 분담
@@ -200,3 +297,7 @@ docs/           파일 형식, 프로토콜 설명
 | C 화면·원격 | 황준혁 | ncurses 화면, 원격 조회, 명령 분기, README |
 
 ## 참고 자료
+
+- Linux man pages: `socket(7)` `tcp(7)` `epoll(7)` `timerfd_create(2)` `proc(5)` `pthreads(7)` `signal(7)`
+- W. Richard Stevens, *UNIX Network Programming, Vol. 1*
+- ncurses 프로그래밍 HOWTO
