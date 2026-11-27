@@ -21,6 +21,8 @@
 #define IDLE_TIMEOUT_SEC 30
 #define FD_RETRY_NS (100 * 1000 * 1000)
 #define LINE_TOO_LONG (-2)
+#define DRAIN_TIMEOUT_SEC 1
+#define DRAIN_MAX_BYTES (64 * 1024)
 #define CMD_AUTH "AUTH "
 #define CMD_PORTS "PORTS"
 #define CMD_WATCH "WATCH "
@@ -71,6 +73,24 @@ static int send_line(int fd, const char *line)
         return -1;
     }
     return send_all(fd, out, (size_t)n);
+}
+
+/* 안 읽은 데이터를 남긴 채 close 하면 커널이 RST 를 보내 방금 보낸 ERR 줄이 손님에게 닿지 않는다.
+ * 쓰기 쪽을 먼저 닫고 남은 입력을 잠깐 비운 뒤 닫는다 */
+static void drain_before_close(int fd)
+{
+    char junk[SL_LINE_MAX];
+    struct timeval tv = {DRAIN_TIMEOUT_SEC, 0};
+    size_t total = 0;
+    ssize_t n;
+
+    if (shutdown(fd, SHUT_WR) < 0) {
+        return;
+    }
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    while (total < DRAIN_MAX_BYTES && (n = read(fd, junk, sizeof(junk))) > 0) {
+        total += (size_t)n;
+    }
 }
 
 /* 개행 전까지를 line 에 담는다. 1: 한 줄, 0: 손님이 닫음·시간 초과,
@@ -194,6 +214,7 @@ static void *serve_client(void *p)
     if (rc == LINE_TOO_LONG) {
         /* 어차피 끊을 손님이라 보내기 실패는 따로 처리하지 않는다 */
         (void)send_line(arg->fd, "ERR 줄이 너무 깁니다");
+        drain_before_close(arg->fd);
     }
     close(arg->fd);
     free(arg);
