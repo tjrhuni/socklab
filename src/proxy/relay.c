@@ -791,6 +791,8 @@ out:
     if (sigaction(SIGINT, &old_sa, NULL) < 0) {
         err_sys("sigaction");
     }
+    /* 시작할 때 지우면 실행 직전에 온 proxy_stop() 을 놓치므로 끝날 때 지운다 */
+    stop_requested = 0;
     free(ctx);
     errno = saved_errno;
     return rc;
