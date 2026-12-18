@@ -30,6 +30,7 @@ typedef struct {
     int file_fd;
     off_t file_size;
     unsigned opened;
+    unsigned failed;
     unsigned long long sent;
     unsigned long long received;
     char *data;
@@ -164,6 +165,7 @@ static void open_conn(replay_ctx *ctx, uint32_t id)
     int fd = slot != NULL ? connect_server(ctx->host, ctx->port, &why) : -1;
     if (fd < 0) {
         fprintf(stderr, "[#%u] 서버 연결 실패: %s\n", id, why);
+        ctx->failed++;
         return;
     }
     slot->id = id;
@@ -227,8 +229,12 @@ static int handle_event(replay_ctx *ctx, const rec_event *ev)
         } else if (ev->dir == REC_CLOSE) {
             replay_conn *rc = find_conn(ctx, ev->conn_id);
             if (rc != NULL) {
+                /* 바로 닫으면 아직 오지 않은 서버 응답을 놓친다. 보내기만 끝내고,
+                 * 서버가 닫으면 drain 이 닫는다 (남은 것은 끝에서 LINGER_MS 뒤 닫는다) */
                 drain(ctx);
-                close_conn(rc);
+                if (rc->fd >= 0 && shutdown(rc->fd, SHUT_WR) < 0) {
+                    close_conn(rc);
+                }
             }
         }
         return 0;
@@ -340,5 +346,9 @@ int replay_run(const char *path, const char *host, int port, int keep_timing)
 
     free(ctx.data);
     close(ctx.file_fd);
+    if (rc == 0 && ctx.failed > 0) {
+        fprintf(stderr, "서버에 연결하지 못한 연결이 %u개 있습니다\n", ctx.failed);
+        return -1;
+    }
     return rc;
 }
