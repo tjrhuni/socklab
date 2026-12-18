@@ -9,10 +9,13 @@ ELEC462 System Programming 팀 프로젝트 · Team 4 · 양석훈, 이상민, �
 Ubuntu 24.04 기준.
 
 ```bash
-sudo apt-get install -y build-essential libncurses-dev
+sudo apt-get install -y build-essential libncurses-dev netcat-openbsd
 make          # socklab 실행 파일
 make demo     # 데모용 채팅 프로그램
+./socklab help
 ```
+
+`make` 는 저장소 맨 위에 `./socklab` 을 만들고, `make demo` 는 `build/demo/chat_server` 와 `build/demo/chat_client` 를 만든다. `nc` 는 시연에서 손님 대신 데이터를 보낼 때 쓴다. `make clean` 은 빌드 결과를 지운다.
 
 ## 사용법
 
@@ -42,6 +45,14 @@ $ echo $?
 ## 시연
 
 터미널 서너 개로 따라 하는 데모 시나리오 3개(나쁜 네트워크, 포트 충돌, 기록 재생)는 [demo/시나리오.md](demo/시나리오.md) 에 있다.
+
+데모 채팅 서버에 손님 두 명이 붙은 상태를 `socklab watch` 로 본 화면:
+
+![socklab watch 화면](docs/images/watch.png)
+
+두 번째 손님은 `socklab proxy 9000 127.0.0.1:8080 --delay 2000 --ui` 를 거쳐 붙었다. 그 손님이 보낸 말이 2초 늦게 서버에 닿고, 서버가 돌려준 말도 2초 늦게 돌아온 뒤의 중계 화면:
+
+![socklab proxy --ui 화면](docs/images/proxy_ui.png)
 
 ## 기능별 설명
 
@@ -84,7 +95,7 @@ $ ./socklab kill 8080
 포트 8080: 종료 대기 중이라 정리할 프로세스가 없습니다. 약 60초 뒤 풀립니다 (바로 다시 쓰려면 서버에 SO_REUSEADDR)
 ```
 
-리눅스에서는 남아 있는 TIME_WAIT 소켓 쪽에도 `SO_REUSEADDR` 가 켜져 있어야 같은 포트에 다시 bind 할 수 있다. 끈 직후 다시 띄우려면 처음 띄우는 서버부터 옵션을 켜야 한다 (`chat_server --reuse` 로 확인할 수 있다).
+리눅스에서는 남아 있는 TIME_WAIT 소켓 쪽에도 `SO_REUSEADDR` 가 켜져 있어야 같은 포트에 다시 bind 할 수 있다. 끈 직후 다시 띄우려면 처음 띄우는 서버부터 옵션을 켜야 한다 (`build/demo/chat_server --reuse` 로 확인할 수 있다).
 
 시연 순서는 [demo/시나리오.md](demo/시나리오.md) 2절에 있다.
 
